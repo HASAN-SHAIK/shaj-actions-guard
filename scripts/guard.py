@@ -18,6 +18,7 @@ import sys
 import urllib.error
 import urllib.request
 
+DIAG = []
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
 TOKEN = os.environ.get("GH_GUARD_TOKEN", "")
 DRY = os.environ.get("DRY_RUN", "false").lower() == "true"
@@ -52,16 +53,31 @@ def get_usage():
     counted = {r.lower() for r in CFG["private_repos"]}
     status, data = req("GET", f"/users/{owner}/settings/billing/usage?year={now.year}&month={now.month}")
     if status == 200:
-        by_sku, total = {}, 0.0
-        for it in data.get("usageItems", []):
-            if it.get("product") != "GitHub Actions":
-                continue
+        items = data.get("usageItems", []) or []
+        by_sku, seen, total = {}, {}, 0.0
+        for it in items:
+            prod = it.get("product") or "?"
+            sku = it.get("sku") or "?"
+            seen[f"{prod} / {sku}"] = seen.get(f"{prod} / {sku}", 0) + 1
+            if "actions" not in prod.lower() and "actions" not in sku.lower():
+                continue  # not an Actions line (Packages, Copilot, ...)
+            if "minute" not in str(it.get("unitType") or "minutes").lower():
+                continue  # storage etc.
             repo = (it.get("repositoryName") or "").split("/")[-1].lower()
             if repo and repo not in counted:
                 continue  # public or unlisted repo: free, not part of the pool
             minutes = float(it.get("quantity", 0)) * float(it.get("multiplier", 1) or 1)
-            by_sku[it.get("sku", "?")] = by_sku.get(it.get("sku", "?"), 0.0) + minutes
+            by_sku[sku] = by_sku.get(sku, 0.0) + minutes
             total += minutes
+        DIAG.append(f"Usage rows returned: {len(items)}")
+        DIAG.extend(f"Row type seen: `{k}` x{v}" for k, v in sorted(seen.items()))
+        if items and not by_sku:
+            print("::error::Billing returned usage rows but none were recognised as Actions minutes "
+                  "for the listed private repos. Refusing to report 0%. See the row types above.")
+            print("\n".join(DIAG))
+            sys.exit(2)
+        if not items:
+            print("::warning::Billing returned no usage rows for this month.")
         return total, float(CFG["pool_minutes"]), by_sku, "billing/usage"
     if status in (404, 410):  # older billing platform
         s2, d2 = req("GET", f"/users/{owner}/settings/billing/actions")
@@ -117,6 +133,8 @@ def main():
         results = {n: set_var(repo, n, v) for n, v in want.items()}
         went_up |= any(r == "up" for r in results.values())
         lines.append(f"| {repo} | {want['CI_PAUSED']} ({results['CI_PAUSED']}) | {want['CI_HARD_PAUSED']} ({results['CI_HARD_PAUSED']}) |")
+    if DIAG:
+        lines += [""] + [f"- {d}" for d in DIAG]
     if breakdown:
         lines += ["", "Breakdown (compare with Settings > Billing > Usage):", ""]
         lines += [f"- `{k}`: {float(v):.0f} min" for k, v in sorted(breakdown.items())]
