@@ -1,0 +1,44 @@
+name: Actions usage guard
+
+# Public repo => this workflow uses no private-repo minutes.
+# Only schedule and manual triggers: never pull_request, so the token is never exposed to forks.
+on:
+  schedule:
+    - cron: "7 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only report usage, change nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # monthly heartbeat commit only
+
+concurrency:
+  group: guard
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check usage and set pause flags
+        env:
+          GH_GUARD_TOKEN: ${{ secrets.GH_GUARD_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: python3 scripts/guard.py
+      - name: Heartbeat (GitHub disables schedules in repos with 60 days of no activity)
+        if: always() && github.event_name == 'schedule'
+        run: |
+          month="$(date -u +%Y-%m)"
+          echo "$month" > heartbeat.txt
+          if ! git diff --quiet -- heartbeat.txt || [ -n "$(git ls-files --others --exclude-standard heartbeat.txt)" ]; then
+            git config user.name "actions-guard"
+            git config user.email "actions-guard@users.noreply.github.com"
+            git add heartbeat.txt
+            git commit -m "chore: heartbeat $month"
+            git push
+          fi

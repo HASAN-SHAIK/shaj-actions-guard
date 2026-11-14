@@ -1,0 +1,13 @@
+{
+  "owner": "HASAN-SHAIK",
+  "pool_minutes": 2000,
+  "soft_percent": 60,
+  "hard_percent": 90,
+  "private_repos": [
+    "SHAJRental",
+    "SHAJTech-RetailOS",
+    "SHAJRetail",
+    "SHAJWebsite",
+    "SHAJRetailProducts-AdminDashboaard"
+  ]
+}
